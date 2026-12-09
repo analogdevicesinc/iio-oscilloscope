@@ -1120,6 +1120,36 @@ static GtkWidget *gui_dac_create(struct dds_dac *ddac)
 	return dac_frm;
 }
 
+static int dac_channel_index(struct iio_device *dev, const struct iio_channel *ch)
+{
+	unsigned int i;
+
+	for (i = 0; i < iio_device_get_channels_count(dev); i++)
+		if (iio_device_get_channel(dev, i) == ch)
+			return i;
+
+	return -1;
+}
+
+/* One row per scan element of @buf, referencing the device channel index */
+static void tx_buffer_channels_add(struct dac_buffer *d_buffer, GtkTreeStore *treestore,
+				   const struct iio_buffer *buf)
+{
+	unsigned int i;
+
+	for (i = 0; i < iio_buffer_get_scan_elements_count(buf); i++) {
+		const struct iio_channel *ch = iio_buffer_get_scan_element(buf, i);
+		GtkTreeIter iter;
+
+		gtk_tree_store_append(treestore, &iter, NULL);
+		gtk_tree_store_set(treestore, &iter,
+				TX_CHANNEL_NAME, iio_channel_get_id(ch),
+				TX_CHANNEL_ACTIVE, iio_channel_is_enabled(ch, d_buffer->parent->dac_mask),
+				TX_CHANNEL_REF_INDEX, dac_channel_index(d_buffer->dac_with_scanelems, ch),
+				-1);
+	}
+}
+
 static GtkWidget *gui_dac_channels_tree_create(struct dac_buffer *d_buffer)
 {
 	GtkTreeStore *treestore;
@@ -1154,23 +1184,12 @@ static GtkWidget *gui_dac_channels_tree_create(struct dac_buffer *d_buffer)
 					NULL);
 
 	struct iio_device *dac = d_buffer->dac_with_scanelems;
-	GtkTreeIter iter;
-	unsigned int i;
+
 	if (!d_buffer->parent->dac_mask)
 	         d_buffer->parent->dac_mask = iio_create_channels_mask(iio_device_get_channels_count(dac));
 
-	for (i = 0; i < iio_device_get_channels_count(dac); i++) {
-		struct iio_channel *ch = iio_device_get_channel(dac, i);
-
-		if (!iio_channel_is_scan_element(ch))
-			continue;
-
-		gtk_tree_store_append(treestore, &iter, NULL);
-		gtk_tree_store_set(treestore, &iter,
-				TX_CHANNEL_NAME, iio_channel_get_id(ch),
-				TX_CHANNEL_ACTIVE, iio_channel_is_enabled(ch, d_buffer->parent->dac_mask),
-				TX_CHANNEL_REF_INDEX, i, -1);
-	}
+	if (d_buffer->active_buf)
+		tx_buffer_channels_add(d_buffer, treestore, d_buffer->active_buf);
 
 	gtk_widget_show(scrolled_window);
 
@@ -2085,20 +2104,19 @@ static struct iio_buffer *dac_first_output_buffer(struct iio_device *dev)
 
 static void dac_buffer_init(struct dac_data_manager *manager, struct dac_buffer *d_buffer)
 {
-	int count;
-	struct iio_device *dac_with_scanelems;
+	struct iio_device *dac = manager->dac1.iio_dac;
+	struct iio_buffer *buf;
 
-	dac_with_scanelems = manager->dac1.iio_dac;
-	count = device_scan_elements_count(dac_with_scanelems);
-	if (manager->dacs_count == 2 && count == 0) {
-		dac_with_scanelems = manager->dac2.iio_dac;
-		count = device_scan_elements_count(dac_with_scanelems);
+	buf = dac_first_output_buffer(dac);
+	if (!buf && manager->dacs_count == 2) {
+		dac = manager->dac2.iio_dac;
+		buf = dac_first_output_buffer(dac);
 	}
 
 	d_buffer->parent = manager;
-	d_buffer->scan_elements_count = count;
-	d_buffer->dac_with_scanelems = dac_with_scanelems;
-	d_buffer->active_buf = dac_first_output_buffer(dac_with_scanelems);
+	d_buffer->dac_with_scanelems = dac;
+	d_buffer->active_buf = buf;
+	d_buffer->scan_elements_count = buf ? iio_buffer_get_scan_elements_count(buf) : 0;
 }
 
 static int dac_manager_init(struct dac_data_manager *manager,
