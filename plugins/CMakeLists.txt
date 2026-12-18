@@ -48,6 +48,7 @@ set(PLUGINS
 	ad9081
 	ad9084
 	adrv9002
+	adrv9104
 	cf_axi_tdd
 	xmw
 )
